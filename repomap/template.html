@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Repo Onboarding Map</title>
+<style>
+:root{--bg:#eef3f6;--panel:#fff;--ink:#14253a;--muted:#5b6b7f;--line:#c5d1dc;--use:#d1495b;--need:#00798c}
+@media(prefers-color-scheme:dark){:root{--bg:#101d2e;--panel:#172840;--ink:#e8eff7;--muted:#9db0c6;--line:#34496a;--use:#ff7b8a;--need:#4fd1c5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Avenir Next","Segoe UI",sans-serif;display:grid;grid-template:auto 1fr/320px 1fr;height:100vh}
+header{grid-column:1/-1;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+h1{font-size:22px;margin:0}header p{margin:0;color:var(--muted)}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:16px}
+input{width:100%;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
+h2{font-size:15px;margin:20px 0 6px}
+ol{margin:0;padding-left:30px}
+button{background:none;border:0;padding:3px 0;color:inherit;font:inherit;cursor:pointer;text-align:left;overflow-wrap:anywhere}
+button:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--need);outline-offset:2px}
+main{overflow:auto}
+svg{display:block}
+.edge{fill:none;stroke:var(--line);stroke-width:1.5}
+.node{cursor:pointer}.node circle{stroke-width:4;fill:var(--panel)}
+.node text{fill:var(--ink);font-size:12px;paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.dim{opacity:.12}.edge.need{stroke:var(--need);stroke-width:3}.edge.use{stroke:var(--use);stroke-width:3}
+@media(max-width:700px){body{display:block;height:auto}main{height:65vh}}
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><p id="stats"></p></header>
+<aside>
+<input id="search" type="search" placeholder="Search modules" aria-label="Search modules">
+<div id="detail" aria-live="polite"><p>Select a module. Teal lines show what it imports, red lines show what imports it.</p></div>
+<h2>Entry points</h2><ol id="entries"></ol>
+<h2>Most imported</h2><ol id="popular"></ol>
+<h2>Suggested reading order</h2><ol id="order"></ol>
+</aside>
+<main><svg id="map" role="img" aria-label="Dependency map: foundations on the left, dependents to the right"></svg></main>
+<script>
+const data = __DATA__;
+const mods = data.modules, byName = new Map(mods.map(m => [m.name, m]));
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, text) => {
+  const n = tag === "button" || tag === "li" || tag === "p" || tag === "h2"
+    ? document.createElement(tag) : document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+document.title = data.repo + " map";
+$("title").textContent = data.repo;
+$("stats").textContent = `${mods.length} modules, ${mods.reduce((s, m) => s + m.lines, 0)} lines` +
+  (data.skipped.length ? `, ${data.skipped.length} files could not be parsed` : "");
+
+const folders = [...new Set(mods.map(m => m.folder))];
+const color = m => `hsl(${(folders.indexOf(m.folder) * 137 + 190) % 360} 60% 50%)`;
+const rows = [], pos = new Map();
+for (const m of mods) {
+  const row = rows[m.depth] = (rows[m.depth] || 0) + 1;
+  pos.set(m.name, [40 + m.depth * 230, row * 56]);
+}
+const svg = $("map");
+svg.setAttribute("width", rows.length * 230 + 80);
+svg.setAttribute("height", Math.max(...rows) * 56 + 60);
+
+const edges = [];
+for (const m of mods) for (const d of m.imports) {
+  const [x1, y1] = pos.get(d), [x2, y2] = pos.get(m.name), mid = (x1 + x2) / 2;
+  const path = el("path", { class: "edge", d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}` });
+  edges.push({ path, from: m.name, to: d });
+  svg.append(path);
+}
+const nodes = new Map();
+for (const m of mods) {
+  const [x, y] = pos.get(m.name);
+  const g = el("g", { class: "node", tabindex: 0, role: "button", "aria-label": m.name });
+  g.append(el("circle", { cx: x, cy: y, r: m.entry ? 11 : 7, stroke: color(m) }),
+           el("text", { x: x - 8, y: y + 25 }, m.name.length > 30 ? "…" + m.name.slice(-29) : m.name));
+  g.onclick = () => select(m.name);
+  g.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(m.name); } };
+  nodes.set(m.name, g);
+  svg.append(g);
+}
+
+const item = name => {
+  const li = el("li"), b = el("button", {}, name);
+  b.onclick = () => select(name);
+  li.append(b);
+  return li;
+};
+function select(name) {
+  const m = byName.get(name), near = new Set([name, ...m.imports, ...m.used_by]);
+  nodes.forEach((g, n) => g.classList.toggle("dim", !near.has(n)));
+  for (const e of edges) {
+    e.path.setAttribute("class", "edge " + (e.from === name ? "need" : e.to === name ? "use" : "dim"));
+  }
+  $("detail").replaceChildren(el("h2", {}, m.name), el("p", {}, `${m.path}, ${m.lines} lines`),
+    el("p", {}, m.doc || "No docstring."),
+    el("p", {}, `Imports ${m.imports.length}, imported by ${m.used_by.length}`));
+  nodes.get(name).scrollIntoView({ block: "center", inline: "center" });
+}
+$("order").append(...mods.map(m => item(m.name)));
+$("entries").append(...mods.filter(m => m.entry).map(m => item(m.name)));
+$("popular").append(...[...mods].filter(m => m.used_by.length)
+  .sort((a, b) => b.used_by.length - a.used_by.length).slice(0, 5).map(m => item(m.name)));
+$("search").oninput = e => {
+  const q = e.target.value.toLowerCase();
+  nodes.forEach((g, n) => g.classList.toggle("dim", !n.toLowerCase().includes(q)));
+  edges.forEach(x => x.path.setAttribute("class", q ? "edge dim" : "edge"));
+};
+</script>
+</body>
+</html>
